@@ -3401,10 +3401,27 @@ class Option(Parameter):
             value = value()
         return value
 
+    def _auto_envvar_name(self, ctx: Context | None) -> str | None:
+        if (
+            ctx is not None
+            and self.allow_from_autoenv
+            and ctx.auto_envvar_prefix is not None
+            and self.name
+        ):
+            return f"{ctx.auto_envvar_prefix}_{self.name.upper()}"
+        return None
+
+    def _resolve_envvar_names(self, ctx: Context | None) -> tuple[str, ...]:
+        if self.envvar:
+            if isinstance(self.envvar, str):
+                return (self.envvar,)
+            return tuple(str(d) for d in self.envvar)
+        auto = self._auto_envvar_name(ctx)
+        return (auto,) if auto is not None else ()
+
     def get_error_hint(self, ctx: Context | None) -> str:
         result = super().get_error_hint(ctx)
-        if self.show_envvar and self.envvar:
-            envvars = [self.envvar] if isinstance(self.envvar, str) else self.envvar
+        if self.show_envvar and (envvars := self._resolve_envvar_names(ctx)):
             # An environment variable is allowed to feature a space or a comma on all
             # platforms, hence the quotes around each.
             var_str = ", ".join(f"'{var}'" for var in envvars)
@@ -3599,21 +3616,8 @@ class Option(Parameter):
     def get_help_extra(self, ctx: Context) -> types.OptionHelpExtra:
         extra: types.OptionHelpExtra = {}
 
-        if self.show_envvar:
-            envvar = self.envvar
-
-            if not envvar and (
-                self.allow_from_autoenv
-                and ctx.auto_envvar_prefix is not None
-                and self.name
-            ):
-                envvar = f"{ctx.auto_envvar_prefix}_{self.name.upper()}"
-
-            if envvar:
-                if isinstance(envvar, str):
-                    extra["envvars"] = (envvar,)
-                else:
-                    extra["envvars"] = tuple(str(d) for d in envvar)
+        if self.show_envvar and (envvars := self._resolve_envvar_names(ctx)):
+            extra["envvars"] = envvars
 
         # Temporarily enable resilient parsing to avoid type casting
         # failing for the default. Might be possible to extend this to
@@ -3743,8 +3747,7 @@ class Option(Parameter):
         if rv is not None:
             return rv
 
-        if self.allow_from_autoenv and ctx.auto_envvar_prefix is not None and self.name:
-            envvar = f"{ctx.auto_envvar_prefix}_{self.name.upper()}"
+        if (envvar := self._auto_envvar_name(ctx)) is not None:
             rv = os.environ.get(envvar)
 
             if rv:

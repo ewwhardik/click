@@ -1199,6 +1199,64 @@ def test_missing_envvar_sequence(runner, envvar, expected):
     assert f"Error: Missing option {expected}." in result.output
 
 
+@pytest.mark.parametrize("envvar", [None, [], ""])
+def test_error_hint_auto_envvar_prefix(runner, envvar):
+    @click.command(context_settings={"auto_envvar_prefix": "MYAPP"})
+    @click.option("--port", type=int, required=True, envvar=envvar, show_envvar=True)
+    def cmd(port):
+        click.echo(f"port={port}")
+
+    missing = runner.invoke(cmd, [])
+    assert missing.exit_code == 2
+    assert "Error: Missing option '--port' (env var: 'MYAPP_PORT')." in missing.output
+
+    invalid = runner.invoke(cmd, ["--port", "bad"])
+    assert invalid.exit_code == 2
+    assert (
+        "Error: Invalid value for '--port' (env var: 'MYAPP_PORT'):"
+        " 'bad' is not a valid integer."
+    ) in invalid.output
+
+
+def test_error_hint_auto_envvar_prefix_group_and_flags(runner):
+    @click.group()
+    def cli():
+        pass
+
+    @cli.command()
+    @click.option("--baz", required=True, show_envvar=True)
+    def foo_bar(baz):
+        pass
+
+    sub_missing = runner.invoke(cli, ["foo-bar"], auto_envvar_prefix="TEST")
+    assert sub_missing.exit_code == 2
+    assert (
+        "Error: Missing option '--baz' (env var: 'TEST_FOO_BAR_BAZ')."
+        in sub_missing.output
+    )
+
+    no_auto_opt = click.Option(
+        ["--token"], required=True, show_envvar=True, allow_from_autoenv=False
+    )
+    no_auto_cmd = click.Command("noauto", params=[no_auto_opt])
+    no_auto_res = runner.invoke(no_auto_cmd, [], auto_envvar_prefix="MYAPP")
+    assert no_auto_res.exit_code == 2
+    assert "Error: Missing option '--token'." in no_auto_res.output
+
+    explicit_opt = click.Option(
+        ["--port"], required=True, envvar="CUSTOM_PORT", show_envvar=True
+    )
+    explicit_cmd = click.Command("explicit", params=[explicit_opt])
+    explicit_res = runner.invoke(explicit_cmd, [], auto_envvar_prefix="MYAPP")
+    assert explicit_res.exit_code == 2
+    assert (
+        "Error: Missing option '--port' (env var: 'CUSTOM_PORT')."
+        in explicit_res.output
+    )
+
+    assert no_auto_opt.get_error_hint(None) == "'--token'"
+
+
 def test_case_insensitive_choice(runner):
     @click.command()
     @click.option("--foo", type=click.Choice(["Orange", "Apple"], case_sensitive=False))
